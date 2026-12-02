@@ -1,8 +1,13 @@
+from collections.abc import Collection
+from typing import Any
+
 from sqlalchemy import select, func, Row, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.database.models import Translation, TesClause, Union, Agreement
+
+MAX_ERROR_LENGTH = 2000  # ограничение длины last_error в translations
 
 
 class TranslationsRepository:
@@ -10,11 +15,16 @@ class TranslationsRepository:
     Репозиторий для работы с переводом (Translation)
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def get_next_clause_for_translation(
-        self, lane, n_lanes, max_attempts, union_key=None, exclude_ids=()
+        self,
+        lane: int,
+        n_lanes: int,
+        max_attempts: int,
+        union_key: str | None = None,
+        exclude_ids: Collection[int] = (),
     ) -> Row | None:
         """Следующая клауза TES для перевода в заданной полосе.
 
@@ -69,7 +79,7 @@ class TranslationsRepository:
         result = await self.session.execute(stmt)
         return result.first()
 
-    async def get_translation(self, text_hash):
+    async def get_translation(self, text_hash: str) -> Translation | None:
         """Запись кэша перевода по хешу текста (md5 от text_fi) или None."""
         result = await self.session.execute(
             select(Translation).where(Translation.text_hash == text_hash)
@@ -77,8 +87,13 @@ class TranslationsRepository:
         return result.scalar_one_or_none()
 
     async def save_translation_success(
-        self, text_hash, text_en, text_ru, model, glossary_version
-    ):
+        self,
+        text_hash: str,
+        text_en: str,
+        text_ru: str,
+        model: str,
+        glossary_version: str | None,
+    ) -> None:
         """Сохраняет успешный перевод текста в кэш (upsert по text_hash).
 
         Сбрасывает счётчик ошибок и last_error. Commit не делает.
@@ -106,8 +121,16 @@ class TranslationsRepository:
         )
         await self.session.execute(stmt)
 
-    async def save_translation_failure(self, text_hash, model, error):
-        """Фиксирует ошибку перевода: создает запись или инкрементирует attempts при конфликте."""
+    async def save_translation_failure(
+        self, text_hash: str, model: str, error: str
+    ) -> None:
+        """Фиксирует неудачную попытку перевода текста.
+
+        Создаёт запись с attempts=1 или увеличивает attempts при конфликте.
+        Сохранённые ранее тексты перевода и модель, которая их выполнила, не
+        затрагивает. Длина сообщения об ошибке ограничена. Commit не делает.
+        """
+        error = error[:MAX_ERROR_LENGTH]
 
         stmt = pg_insert(Translation).values(
             text_hash=text_hash,
@@ -121,13 +144,14 @@ class TranslationsRepository:
             set_={
                 "attempts": Translation.attempts + 1,
                 "last_error": error,
-                "model": model,
                 "updated_at": func.now(),
             },
         )
         await self.session.execute(stmt)
 
-    async def apply_translation_to_clauses(self, text_hash, text_en, text_ru, model):
+    async def apply_translation_to_clauses(
+        self, text_hash: str, text_en: str, text_ru: str, model: str
+    ) -> int:
         """Записывает перевод во все клаузы TES с данным хешем текста.
 
         Перезаписывает text_en/text_ru (в том числе старые переводы NLLB),
@@ -152,7 +176,7 @@ class TranslationsRepository:
         result = await self.session.execute(stmt)
         return result.rowcount
 
-    async def get_progress(self):
+    async def get_progress(self) -> list[dict[str, Any]]:
         """Возвращает статистику прогресса переводов в разрезе моделей."""
         stmt = (
             select(TesClause.translation_model, func.count().label("count"))
@@ -167,7 +191,9 @@ class TranslationsRepository:
             for row in result.all()
         ]
 
-    async def list_exhausted(self, max_attempts, limit):
+    async def list_exhausted(
+        self, max_attempts: int, limit: int
+    ) -> list[dict[str, Any]]:
         """Тексты, перевод которых не удался max_attempts раз (для ручного разбора).
 
         Для каждого текста возвращает хеш, число попыток, последнюю ошибку,
