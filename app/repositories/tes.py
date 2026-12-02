@@ -242,7 +242,14 @@ class TesRepository:
             agreement_key: str | None = None,
             dry_run: bool = False
         ) -> int:
-        """Сброс перевода"""
+        """Сброс перевода клауз TES.
+
+        Обнуляет тексты, даты перевода и translation_model (без него воркер
+        перевода не подберёт клаузу заново). Таблицу translations не трогает:
+        если в кэше есть перевод с актуальной версией глоссария, воркер вернёт
+        его в клаузу без запроса к API. Чтобы перевести заново, нужно сменить
+        версию глоссария или удалить строки кэша.
+        """
 
         agreement_subquery = (
             select(Agreement.id)
@@ -258,13 +265,15 @@ class TesRepository:
             conditions.append(TesClause.text_en.is_not(None))
             values_to_update = {
                 TesClause.text_en: None,
-                TesClause.translated_at: None
+                TesClause.translated_at: None,
+                TesClause.translation_model: None,
             }
         elif lang == "ru":
             conditions.append(TesClause.text_ru.is_not(None))
             values_to_update = {
                 TesClause.text_ru: None,
-                TesClause.translated_ru_at: None
+                TesClause.translated_ru_at: None,
+                TesClause.translation_model: None,
             }
         elif lang == "all":
             conditions.append(or_(TesClause.text_en.is_not(None), TesClause.text_ru.is_not(None)))
@@ -272,7 +281,8 @@ class TesRepository:
                 TesClause.text_en: None,
                 TesClause.translated_at: None,
                 TesClause.text_ru: None,
-                TesClause.translated_ru_at: None
+                TesClause.translated_ru_at: None,
+                TesClause.translation_model: None,
             }
         else:
             raise ValueError(f"Unsupported language: {lang}")

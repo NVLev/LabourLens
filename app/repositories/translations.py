@@ -1,4 +1,4 @@
-from sqlalchemy import select, func, Row
+from sqlalchemy import select, func, Row, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -14,7 +14,7 @@ class TranslationsRepository:
         self.session = session
 
     async def get_next_clause_for_translation(
-        self, lane, n_lanes, max_attempts, union_key=None
+        self, lane, n_lanes, max_attempts, union_key=None, exclude_ids=()
     ) -> Row | None:
         """Следующая клауза TES для перевода в заданной полосе.
 
@@ -35,11 +35,14 @@ class TranslationsRepository:
             n_lanes: число полос (число моделей в настройках).
             max_attempts: сколько неудач допускается на один текст.
             union_key: ограничить выборку одним профсоюзом (необязательно).
+            exclude_ids: id клауз, которые нужно пропустить (например, те, по
+                которым в этом запуске уже была неудача без записи в базу).
 
         Returns:
             Row (id, text_fi, text_hash, key) клаузы с наименьшим id или None,
             если работы для этой полосы нет. Метод только читает: клауза, по
-            которой не записан ни результат, ни неудача, будет возвращена снова.
+            которой не записан ни результат, ни неудача, будет возвращена снова,
+            поэтому сервис добавляет такие id в exclude_ids.
         """
         stmt = (
             select(TesClause.id, TesClause.text_fi, TesClause.text_hash, Union.key)
@@ -49,7 +52,7 @@ class TranslationsRepository:
             .outerjoin(Translation, TesClause.text_hash == Translation.text_hash)
             .where(
                 Agreement.is_current,
-                TesClause.topic_id.is_not(None),  # c.topic_id IS NOT NULL
+                TesClause.topic_id.is_not(None),
                 TesClause.translation_model.is_(None),
                 (func.coalesce(Translation.attempts, 0) < max_attempts)
                 | (Translation.text_en.is_not(None)),
@@ -61,6 +64,8 @@ class TranslationsRepository:
         )
         if union_key:
             stmt = stmt.where(Union.key == union_key)
+        if exclude_ids:
+            stmt = stmt.where(TesClause.id.not_in(exclude_ids))
         result = await self.session.execute(stmt)
         return result.first()
 
@@ -121,3 +126,76 @@ class TranslationsRepository:
             },
         )
         await self.session.execute(stmt)
+
+    async def apply_translation_to_clauses(self, text_hash, text_en, text_ru, model):
+        """Записывает перевод во все клаузы TES с данным хешем текста.
+
+        Перезаписывает text_en/text_ru (в том числе старые переводы NLLB),
+        ставит даты перевода и translation_model. Затрагивает дубликаты клауз
+        в других договорах. Commit не делает.
+
+        Returns:
+            Число обновлённых клауз.
+        """
+        stmt = (
+            update(TesClause)
+            .where(TesClause.text_hash == text_hash)
+            .values(
+                text_en=text_en,
+                text_ru=text_ru,
+                translated_at=func.now(),
+                translated_ru_at=func.now(),
+                translation_model=model,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        result = await self.session.execute(stmt)
+        return result.rowcount
+
+    async def get_progress(self):
+        """Возвращает статистику прогресса переводов в разрезе моделей."""
+        stmt = (
+            select(TesClause.translation_model, func.count().label("count"))
+            .select_from(TesClause)
+            .join(Agreement, TesClause.agreement_id == Agreement.id)
+            .where(Agreement.is_current, TesClause.topic_id.is_not(None))
+            .group_by(TesClause.translation_model)
+        )
+        result = await self.session.execute(stmt)
+        return [
+            {"model": row.translation_model or "ждёт", "count": row.count}
+            for row in result.all()
+        ]
+
+    async def list_exhausted(self, max_attempts, limit):
+        """Тексты, перевод которых не удался max_attempts раз (для ручного разбора).
+
+        Для каждого текста возвращает хеш, число попыток, последнюю ошибку,
+        модель, время последней попытки и id одной из клауз с этим текстом.
+        Сначала самые свежие.
+        """
+        clause_subquery = (
+            select(TesClause.text_hash, func.min(TesClause.id).label("clause_id"))
+            .group_by(TesClause.text_hash)
+            .subquery()
+        )
+        stmt = (
+            select(
+                Translation.text_hash,
+                Translation.attempts,
+                Translation.last_error,
+                Translation.model,
+                Translation.updated_at,
+                clause_subquery.c.clause_id,
+            )
+            .select_from(Translation)
+            .join(clause_subquery, Translation.text_hash == clause_subquery.c.text_hash)
+            .where(
+                Translation.text_en.is_(None),
+                Translation.attempts >= max_attempts,
+            )
+            .order_by(Translation.updated_at.desc())
+            .limit(limit)
+        )
+        result = await self.session.execute(stmt)
+        return [row._asdict() for row in result.all()]
