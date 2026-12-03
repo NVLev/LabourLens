@@ -20,7 +20,7 @@ GLOSSARIES: dict[str, list[str]] = {
         "sairausajan palkka = sick pay / больничный",
         "omailmoitus = self-notification of sick leave / самодекларация болезни",
         "työterveyshuolto = occupational health care / медицина труда",
-        "työterveyshuoltolaki = Occupational Health Care Act / Закон об охране здоровья на производстве.",
+        "työterveyshuoltolaki = Occupational Health Care Act / Закон об охране здоровья на производстве",
         "arkipäivä = working day (weekday) / будний день",
         "kalenteripäivä = calendar day / календарный день",
         'korvaus (pay, compensation) = compensation / компенсация, выплата; '
@@ -32,13 +32,14 @@ GLOSSARIES: dict[str, list[str]] = {
         '"N абз." in Russian, keeping the number first as in the source.',
         "The Finnish acts (työsopimuslaki, työaikalaki, vuosilomalaki, työturvallisuuslaki) "
         "are different laws: never replace one by another.",
-        "viranhaltija = office holder / должностное лицо"
+        "viranhaltija = office holder / должностное лицо",
         "tasopalkka = flat-rate salary / фиксированная заработная плата; "
         "use the same Russian term every time",
-        "palkkaryhmä = salary group / группа оплаты труда"
-        "harjoittelija = trainee / стажёр (?)"
-        "kesätyöntekijä = summer employee / летний работник"
-        "luontoisetu = fringe benefit / натуральная льгота""", "hyvinvointialue = wellbeing services county / округ социального обеспечения и здравоохранения",
+        "palkkaryhmä = salary group / группа оплаты труда",
+        "harjoittelija = trainee / стажёр",
+        "kesätyöntekijä = summer employee / летний работник",
+        "luontoisetu = fringe benefit / натуральная льгота",
+        "hyvinvointialue = wellbeing services county / округ социального обеспечения и здравоохранения",
         "hyvinvointiala (as a sector name) = wellbeing services sector / социально-медицинский сектор и велнес",
     ],
     "kt": [
