@@ -15,7 +15,7 @@ from typing import NamedTuple
 from app.translation.validator import clean_output
 
 
-MAX_CHUNK_CHARS = 6000
+MAX_CHUNK_CHARS = 12000
 
 # Номер страницы PDF: строка из 1-3 цифр.
 _PAGE_NUMBER_LINE = re.compile(r"^\s*\d{1,3}\s*$")
